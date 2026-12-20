@@ -63,6 +63,35 @@ MSG_BUSY = "الأداة مشغولة دلوقتي، جرب بعد شوية"
 MSG_SOURCE = "مش قادر أجيب الفيديو ده، جرب لينك تاني"
 MSG_BAD_Q = "الجودة غير مدعومة"
 MSG_FILE = "مش قادر أجهّز الملف ده، جرب تاني"
+MSG_PLATFORM = "المنصة نفسها رافضة تحميل الفيديو ده من السيرفر — جرّب لينك تاني"
+
+# Upstream refusals (datacenter IP blocks, login walls, throttling). Matched against the
+# exception text only to pick a clearer user message; the text itself never reaches the user.
+_REFUSAL_HINTS = (
+    "ip address is blocked",
+    "empty media response",
+    "sign in to confirm",
+    "login required",
+    "requires authentication",
+    "http error 429",
+    "too many requests",
+    "rate-limit reached",
+    "rate limit reached",
+    "not available in your country",
+    "private video",
+    "video is private",
+    "this post is unavailable",
+    "requested content is not available",
+)
+
+
+def refusal_detail(exc) -> str:
+    """Pick the user-facing message for an upstream failure (never the raw error)."""
+    txt = str(exc).lower()
+    if any(h in txt for h in _REFUSAL_HINTS):
+        return MSG_PLATFORM
+    return MSG_SOURCE
+
 
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT_DOWNLOADS)
 
@@ -127,9 +156,9 @@ def api_info(req: InfoReq, request: Request):
     try:
         with yt_dlp.YoutubeDL(ydl_options({**BASE_OPTS, "skip_download": True})) as ydl:
             d = ydl.extract_info(url, download=False)
-    except Exception:
+    except Exception as e:
         logger.exception("info extraction failed")
-        raise HTTPException(status_code=502, detail=MSG_SOURCE)
+        raise HTTPException(status_code=502, detail=refusal_detail(e))
 
     heights = {int(f["height"]) for f in (d.get("formats") or [])
                if f.get("height") and f.get("vcodec") not in (None, "none")}
@@ -180,6 +209,7 @@ def api_download(request: Request, url: str = Query(...), q: str = Query("720"))
                                        "preferredcodec": "mp3", "preferredquality": "192"}]
 
         got_path, title = None, "video"
+        dl_exc = None
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
                 d = ydl.extract_info(url, download=True)
@@ -189,8 +219,9 @@ def api_download(request: Request, url: str = Query(...), q: str = Query("720"))
                     cands = glob.glob(os.path.join(workdir, "media.*"))
                     if cands:
                         got_path = max(cands, key=os.path.getsize)
-        except Exception:
+        except Exception as e:
             logger.exception("download failed via yt-dlp")
+            dl_exc = e
             got_path = None
 
         if not got_path or not os.path.exists(got_path):
@@ -205,7 +236,7 @@ def api_download(request: Request, url: str = Query(...), q: str = Query("720"))
                 if fb:
                     got_path, title = fb
             if not got_path or not os.path.exists(got_path):
-                raise HTTPException(status_code=502, detail=MSG_SOURCE)
+                raise HTTPException(status_code=502, detail=refusal_detail(dl_exc) if dl_exc else MSG_SOURCE)
 
         ext = os.path.splitext(got_path)[1].lstrip(".") or ("mp3" if audio_only else "mp4")
         size = os.path.getsize(got_path)
