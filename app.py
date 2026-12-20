@@ -49,12 +49,21 @@ def yt_id(url):
     return m.group(1) if m else None
 
 
+PROXY = os.environ.get("YT_PROXY", "https://moosbah-dl.pages.dev")
+
+
 def yt_player(video_id):
-    r = requests.post(INNERTUBE, json={"videoId": video_id, "context": VR_CTX},
-                      headers={"User-Agent": VR_UA, "Content-Type": "application/json"},
-                      timeout=40)
-    r.raise_for_status()
-    d = r.json()
+    d = None
+    try:
+        r = requests.get(f"{PROXY}/api/yt/player", params={"v": video_id}, timeout=40)
+        r.raise_for_status()
+        d = r.json()
+    except Exception:
+        r = requests.post(INNERTUBE, json={"videoId": video_id, "context": VR_CTX},
+                          headers={"User-Agent": VR_UA, "Content-Type": "application/json"},
+                          timeout=40)
+        r.raise_for_status()
+        d = r.json()
     st = (d.get("playabilityStatus") or {}).get("status")
     if st != "OK":
         raise RuntimeError((d.get("playabilityStatus") or {}).get("reason") or "YouTube refused the request")
@@ -82,7 +91,9 @@ def yt_info(url):
 
 
 def _fetch(url, path):
-    with requests.get(url, stream=True, timeout=180, headers={"User-Agent": VR_UA}) as r:
+    if "googlevideo.com" in url:
+        url = f"{PROXY}/api/yt/px?u=" + requests.utils.quote(url, safe="")
+    with requests.get(url, stream=True, timeout=300, headers={"User-Agent": VR_UA}) as r:
         r.raise_for_status()
         with open(path, "wb") as fh:
             for chunk in r.iter_content(1 << 18):
