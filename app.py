@@ -33,6 +33,32 @@ BASE_OPTS = {
 
 LOCK = threading.Semaphore(2)
 
+# YouTube blocks most datacenter IPs for the default clients; try a few in turn.
+YT_CLIENTS = [None, "android_vr", "tv_embedded", "ios", "mweb"]
+
+
+def yt_opts(client):
+    o = dict(BASE_OPTS)
+    if client:
+        o["extractor_args"] = {"youtube": {"player_client": [client]}}
+    return o
+
+
+def ydl_with_fallback(url, extra, download):
+    """Run yt-dlp, retrying YouTube with alternate player clients."""
+    last = None
+    for client in YT_CLIENTS:
+        try:
+            with yt_dlp.YoutubeDL({**yt_opts(client), **extra}) as ydl:
+                return ydl.extract_info(url, download=download), ydl
+        except Exception as e:
+            last = e
+            msg = str(e).lower()
+            if "youtube" not in url.lower() and "youtu" not in msg:
+                raise
+            continue
+    raise last
+
 
 def safe_name(name: str, ext: str) -> str:
     name = (name or "video").strip()
@@ -42,8 +68,8 @@ def safe_name(name: str, ext: str) -> str:
 
 
 def info_for(url: str):
-    with yt_dlp.YoutubeDL({**BASE_OPTS, "skip_download": True}) as ydl:
-        return ydl.extract_info(url, download=False)
+    d, _ = ydl_with_fallback(url, {"skip_download": True}, False)
+    return d
 
 
 class InfoReq(BaseModel):
@@ -169,8 +195,8 @@ def api_download(url: str = Query(...), q: str = Query("720")):
         got_path = None
         with LOCK:
             try:
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    d = ydl.extract_info(url, download=True)
+                if True:
+                    d, ydl = ydl_with_fallback(url, {k: v for k, v in opts.items() if k != "quiet"}, True)
                     title = d.get("title") or "video"
                     got_path = ydl.prepare_filename(d)
                     if not os.path.exists(got_path):
