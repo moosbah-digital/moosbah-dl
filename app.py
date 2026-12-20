@@ -200,16 +200,20 @@ def api_info(req: InfoReq):
     url = (req.url or "").strip()
     if not re.match(r"^https?://", url):
         raise HTTPException(status_code=400, detail="اللينك مش صحيح")
+    yt_err = ""
     if "youtu" in url:
         try:
             return yt_info(url)
-        except Exception:
-            pass
+        except Exception as e:
+            yt_err = ("innertube: " + str(e))[:200]
     try:
         with yt_dlp.YoutubeDL({**BASE_OPTS, "skip_download": True}) as ydl:
             d = ydl.extract_info(url, download=False)
     except Exception as e:
-        raise HTTPException(status_code=422, detail=short_err(e))
+        msg = short_err(e)
+        if yt_err:
+            msg = msg + " || " + yt_err
+        raise HTTPException(status_code=422, detail=msg)
     heights = {int(f["height"]) for f in (d.get("formats") or [])
                if f.get("height") and f.get("vcodec") not in (None, "none")}
     return {
@@ -240,7 +244,10 @@ def api_download(url: str = Query(...), q: str = Query("720")):
         got_path, title = None, "video"
         if "youtu" in url:
             with LOCK:
-                got_path, title = yt_download(url, height, workdir, audio_only)
+                try:
+                    got_path, title = yt_download(url, height, workdir, audio_only)
+                except Exception as e:
+                    raise HTTPException(status_code=422, detail="innertube: " + str(e)[:200])
         else:
             fmt = "bestaudio/best" if audio_only else (
                 f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/b[height<={height}][ext=mp4]/"
