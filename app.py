@@ -32,6 +32,9 @@ BASE_OPTS = {
 
 LOCK = threading.Semaphore(2)
 
+YT_BLOCKED_MSG = ("يوتيوب مش متاح حاليًا على الأداة المجانية: سيرفرات الاستضافة بيرفضها يوتيوب "
+                  "وبيطلب تحقق بوت. تيك توك وفيسبوك وانستجرام شغالين.")
+
 # ---- YouTube direct fallback (datacenter IPs are refused by the web clients) ----
 INNERTUBE = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
 VR_UA = ("com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; "
@@ -213,10 +216,7 @@ def api_info(req: InfoReq):
         raise HTTPException(status_code=400, detail="اللينك مش صحيح")
     yt_err = ""
     if "youtu" in url:
-        try:
-            return yt_info(url)
-        except Exception as e:
-            yt_err = ("innertube: " + str(e))[:200]
+        raise HTTPException(status_code=422, detail=YT_BLOCKED_MSG)
     try:
         with yt_dlp.YoutubeDL({**BASE_OPTS, "skip_download": True}) as ydl:
             d = ydl.extract_info(url, download=False)
@@ -254,11 +254,7 @@ def api_download(url: str = Query(...), q: str = Query("720")):
     try:
         got_path, title = None, "video"
         if "youtu" in url:
-            with LOCK:
-                try:
-                    got_path, title = yt_download(url, height, workdir, audio_only)
-                except Exception as e:
-                    raise HTTPException(status_code=422, detail="innertube: " + str(e)[:200])
+            raise HTTPException(status_code=422, detail=YT_BLOCKED_MSG)
         else:
             fmt = "bestaudio/best" if audio_only else (
                 f"bv*[height<={height}][ext=mp4]+ba[ext=m4a]/b[height<={height}][ext=mp4]/"
